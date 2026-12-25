@@ -14,48 +14,93 @@ jobs:
 
       - name: Install Kotlin 2.1.0
         run: |
-          curl -L -o /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
+          curl -fL -o /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
           unzip -q /tmp/kotlin.zip -d /tmp/
-          echo "/tmp/kotlinc/bin" >> $GITHUB_PATH
-
-      - name: Download deps (Shizuku + apksig)
-        run: |
-          mkdir -p out/shizuku out/libs
-          # Shizuku 13.1.5 classes
-          curl -L -o out/shizuku/api-13.1.5-classes.jar https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5-classes.jar
-          curl -L -o out/shizuku/aidl-13.1.5-classes.jar https://repo1.maven.org/maven2/dev/rikka/shizuku/aidl/13.1.5/aidl-13.1.5-classes.jar
-          curl -L -o out/shizuku/provider-13.1.5-classes.jar https://repo1.maven.org/maven2/dev/rikka/shizuku/provider/13.1.5/provider-13.1.5-classes.jar
-          # apksig 8.7.3
-          curl -L -o out/libs/apksig-8.7.3.jar https://repo1.maven.org/maven2/com/android/tools/build/apksig/8.7.3/apksig-8.7.3.jar
+          ls /tmp/kotlinc/lib/kotlin-stdlib.jar
 
       - name: Install Android SDK components
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
+      - name: Download deps (Shizuku AAR -> classes.jar + apksig)
+        run: |
+          mkdir -p out/shizuku out/libs
+          # Shizuku 13.1.5 是 aar，不是 jar；下载后解压出 classes.jar
+          for mod in api aidl provider; do
+            curl -fL --retry 3 -o /tmp/${mod}.aar \
+              "https://repo1.maven.org/maven2/dev/rikka/shizuku/${mod}/13.1.5/${mod}-13.1.5.aar"
+            unzip -p /tmp/${mod}.aar classes.jar > out/shizuku/${mod}-13.1.5-classes.jar
+          done
+          # apksig 8.7.3 是普通 jar
+          curl -fL --retry 3 -o out/libs/apksig-8.7.3.jar \
+            https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.7.3/apksig-8.7.3.jar
+          ls -lh out/shizuku out/libs
+
       - name: Patch build.py for Linux
         run: |
           python3 - <<'EOF'
-          import re
           p = 'build.py'
           s = open(p, encoding='utf-8').read()
-          s = s.replace(r'WS = r"C:\Users\33558\Documents\deepseek-harness\default-workspace"', 'WS = os.path.join(ROOT, "out")')
-          s = s.replace(r'JDK = r"C:\Program Files\Java\jdk-21.0.12"', 'JDK = os.environ["JAVA_HOME"]')
-          s = s.replace('KOTLINC = os.path.join(WS, "out", "tools", "kotlinc", "bin", "kotlinc.bat")', 'KOTLINC = "/tmp/kotlinc/bin/kotlinc"')
-          s = s.replace('KOTLIN_STDLIB = os.path.join(WS, "out", "tools", "kotlinc", "lib", "kotlin-stdlib.jar")', 'KOTLIN_STDLIB = "/tmp/kotlinc/lib/kotlin-stdlib.jar"')
-          s = s.replace('os.path.join(WS, "out", "tools", "kotlinc", "lib", "*")', '"/tmp/kotlinc/lib/*"')
-          s = s.replace('APKSIG = os.path.join(WS, "out", "libs", "apksig-8.7.3.jar")', 'APKSIG = os.path.join(ROOT, "out", "libs", "apksig-8.7.3.jar")')
-          s = s.replace('SHIZUKU = os.path.join(WS, "out", "shizuku")', 'SHIZUKU = os.path.join(ROOT, "out", "shizuku")')
-          s = s.replace('SDK = os.path.join(WS, "out", "sdk")', 'SDK = os.environ["ANDROID_HOME"]')
-          s = s.replace('BUILD = os.path.join(WS, "out", "bbbuild")', 'BUILD = os.path.join(ROOT, "out", "bbbuild")')
+
+          # 路径：全部改成 runner 上的真实位置
+          s = s.replace(
+              r'WS = r"C:\Users\33558\Documents\deepseek-harness\default-workspace"',
+              'WS = os.path.join(ROOT, "out")'
+          )
+          s = s.replace(
+              r'JDK = r"C:\Program Files\Java\jdk-21.0.12"',
+              'JDK = os.environ["JAVA_HOME"]'
+          )
+          s = s.replace(
+              'KOTLINC = os.path.join(WS, "out", "tools", "kotlinc", "bin", "kotlinc.bat")',
+              'KOTLINC = "/tmp/kotlinc/bin/kotlinc"'
+          )
+          s = s.replace(
+              'KOTLIN_STDLIB = os.path.join(WS, "out", "tools", "kotlinc", "lib", "kotlin-stdlib.jar")',
+              'KOTLIN_STDLIB = "/tmp/kotlinc/lib/kotlin-stdlib.jar"'
+          )
+          s = s.replace(
+              'os.path.join(WS, "out", "tools", "kotlinc", "lib", "*")',
+              '"/tmp/kotlinc/lib/*"'
+          )
+          s = s.replace(
+              'APKSIG = os.path.join(WS, "out", "libs", "apksig-8.7.3.jar")',
+              'APKSIG = os.path.join(ROOT, "out", "libs", "apksig-8.7.3.jar")'
+          )
+          s = s.replace(
+              'SHIZUKU = os.path.join(WS, "out", "shizuku")',
+              'SHIZUKU = os.path.join(ROOT, "out", "shizuku")'
+          )
+          s = s.replace(
+              'SDK = os.path.join(WS, "out", "sdk")',
+              'SDK = os.environ["ANDROID_HOME"]'
+          )
+          s = s.replace(
+              'BUILD = os.path.join(WS, "out", "bbbuild")',
+              'BUILD = os.path.join(ROOT, "out", "bbbuild")'
+          )
+
+          # Windows exe/bat -> Linux 无后缀
           s = s.replace('os.path.join(JDK, "bin", "java.exe")', 'os.path.join(JDK, "bin", "java")')
           s = s.replace('os.path.join(JDK, "bin", "keytool.exe")', 'os.path.join(JDK, "bin", "keytool")')
           s = s.replace('os.path.join(JDK, "bin", "jar.exe")', 'os.path.join(JDK, "bin", "jar")')
           s = s.replace('p = os.path.join(BT, name + ".bat")', 'p = os.path.join(BT, name)')
           s = s.replace('return os.path.join(BT, name + ".exe")', 'return os.path.join(BT, name)')
+
+          # classpath 分隔符 Windows ; -> Linux :
           s = s.replace('cp = ";".join(', 'cp = ":".join(')
+
+          # 关键：直接调 K2JVMCompiler 时不会自动带 stdlib，必须手动加进 cp
+          s = s.replace(
+              'cp = ":".join([ANDROID_JAR,',
+              'cp = ":".join([ANDROID_JAR, KOTLIN_STDLIB,'
+          )
+
           open(p, 'w', encoding='utf-8').write(s)
+          print("patched ok")
           EOF
+          grep -n "WS =\|JDK =\|KOTLIN_STDLIB =\|cp = " build.py
 
       - name: Build
         run: python3 build.py
