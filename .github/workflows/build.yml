@@ -1,31 +1,67 @@
 name: Build APK
 on: [push, workflow_dispatch]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK components
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-      - name: Install Kotlin
+
+      - name: Install Kotlin 2.1.0
         run: |
-          curl -L -o kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
-          unzip kotlin.zip
-      - name: Download Shizuku jars
+          curl -L -o /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
+          unzip -q /tmp/kotlin.zip -d /tmp/
+          echo "/tmp/kotlinc/bin" >> $GITHUB_PATH
+
+      - name: Download deps (Shizuku + apksig)
         run: |
-          mkdir -p out/shizuku
-          # 从 Maven Central 或 Shizuku release 下载 api/aidl/provider 三个 jar，放到 out/shizuku/
-      - name: Patch build.py paths
+          mkdir -p out/shizuku out/libs
+          # Shizuku 13.1.5 classes
+          curl -L -o out/shizuku/api-13.1.5-classes.jar https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5-classes.jar
+          curl -L -o out/shizuku/aidl-13.1.5-classes.jar https://repo1.maven.org/maven2/dev/rikka/shizuku/aidl/13.1.5/aidl-13.1.5-classes.jar
+          curl -L -o out/shizuku/provider-13.1.5-classes.jar https://repo1.maven.org/maven2/dev/rikka/shizuku/provider/13.1.5/provider-13.1.5-classes.jar
+          # apksig 8.7.3
+          curl -L -o out/libs/apksig-8.7.3.jar https://repo1.maven.org/maven2/com/android/tools/build/apksig/8.7.3/apksig-8.7.3.jar
+
+      - name: Install Android SDK components
         run: |
-          # 用 sed 把 build.py 里的 Windows 路径改成 $GITHUB_WORKSPACE 下的对应路径
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Patch build.py for Linux
+        run: |
+          python3 - <<'EOF'
+          import re
+          p = 'build.py'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace(r'WS = r"C:\Users\33558\Documents\deepseek-harness\default-workspace"', 'WS = os.path.join(ROOT, "out")')
+          s = s.replace(r'JDK = r"C:\Program Files\Java\jdk-21.0.12"', 'JDK = os.environ["JAVA_HOME"]')
+          s = s.replace('KOTLINC = os.path.join(WS, "out", "tools", "kotlinc", "bin", "kotlinc.bat")', 'KOTLINC = "/tmp/kotlinc/bin/kotlinc"')
+          s = s.replace('KOTLIN_STDLIB = os.path.join(WS, "out", "tools", "kotlinc", "lib", "kotlin-stdlib.jar")', 'KOTLIN_STDLIB = "/tmp/kotlinc/lib/kotlin-stdlib.jar"')
+          s = s.replace('os.path.join(WS, "out", "tools", "kotlinc", "lib", "*")', '"/tmp/kotlinc/lib/*"')
+          s = s.replace('APKSIG = os.path.join(WS, "out", "libs", "apksig-8.7.3.jar")', 'APKSIG = os.path.join(ROOT, "out", "libs", "apksig-8.7.3.jar")')
+          s = s.replace('SHIZUKU = os.path.join(WS, "out", "shizuku")', 'SHIZUKU = os.path.join(ROOT, "out", "shizuku")')
+          s = s.replace('SDK = os.path.join(WS, "out", "sdk")', 'SDK = os.environ["ANDROID_HOME"]')
+          s = s.replace('BUILD = os.path.join(WS, "out", "bbbuild")', 'BUILD = os.path.join(ROOT, "out", "bbbuild")')
+          s = s.replace('os.path.join(JDK, "bin", "java.exe")', 'os.path.join(JDK, "bin", "java")')
+          s = s.replace('os.path.join(JDK, "bin", "keytool.exe")', 'os.path.join(JDK, "bin", "keytool")')
+          s = s.replace('os.path.join(JDK, "bin", "jar.exe")', 'os.path.join(JDK, "bin", "jar")')
+          s = s.replace('p = os.path.join(BT, name + ".bat")', 'p = os.path.join(BT, name)')
+          s = s.replace('return os.path.join(BT, name + ".exe")', 'return os.path.join(BT, name)')
+          s = s.replace('cp = ";".join(', 'cp = ":".join(')
+          open(p, 'w', encoding='utf-8').write(s)
+          EOF
+
       - name: Build
         run: python3 build.py
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: apk
           path: dist/*.apk
